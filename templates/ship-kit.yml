@@ -10,8 +10,8 @@ project:
   description: A web app that does X, built with Y and deployed on Z.
 
 owner:
-  # The name used in messages ("needs Alex's sign-off").
-  name: Alex
+  # The name used in messages ("needs <name>'s sign-off").
+  name: "{{OWNER_NAME}}"
 
 # Which adapter this project uses: web-vercel (ios is planned).
 profile: web-vercel

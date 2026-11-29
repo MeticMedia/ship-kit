@@ -40,7 +40,7 @@ Work out, and note what you could not work out:
 
 Offer your best guess for each; ask only what you could not work out.
 1. Project name, and a one-line description for the reviewer.
-2. The name to use in messages (for example "Alex").
+2. The name to use in messages.
 3. Who the release notes are for (for example "small-business owners").
 4. Profile: `web-vercel`, or core only (review, fixer and guardrails with no deploy
    pieces). `ios` is planned and not available yet.
