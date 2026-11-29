@@ -47,7 +47,7 @@ jobs:
           ACTOR: ${{ github.actor }}
           DEFAULT: ${{ github.event.repository.default_branch }}
         run: |
-          echo "SPIKE VERSION: 1"
+          echo "SPIKE VERSION: 2"
           echo "PROBE event_name=$EVENT_NAME"
           echo "PROBE workflow=$WORKFLOW"
           echo "PROBE workflow_ref=$WORKFLOW_REF"
