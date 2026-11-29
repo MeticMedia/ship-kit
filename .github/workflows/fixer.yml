@@ -1,0 +1,110 @@
+# ship-kit: Claude fixer.
+# A reusable workflow, called from templates/workflows/ship-fixer.yml.
+# Mention @claude in a PR comment or review comment to have Claude make the
+# change, push it to the PR branch, and reply with what changed and how to undo
+# it. It never merges or approves. Only the repo owner's comments trigger it.
+#
+# What Claude may run before pushing comes from the project's config
+# (fixer.setup and fixer.verify in .github/ship-kit.yml), read from the
+# default branch so a PR cannot widen it.
+name: Claude fixer (ship-kit)
+
+on:
+  workflow_call:
+    inputs:
+      config-path:
+        description: Path of the project's ship-kit config file, read from its default branch.
+        type: string
+        default: .github/ship-kit.yml
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+
+jobs:
+  fix:
+    name: Claude fixer
+    if: |
+      github.actor == github.repository_owner && (
+        (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@claude')) ||
+        (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+        (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude'))
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+      - name: Load the config from main
+        id: cfg
+        env:
+          DEFAULT: ${{ github.event.repository.default_branch }}
+          CONFIG_PATH: ${{ inputs.config-path }}
+        run: |
+          cfg="$RUNNER_TEMP/ship-kit.yml"
+          git fetch --depth=1 origin "$DEFAULT"
+          if ! git show "FETCH_HEAD:$CONFIG_PATH" > "$cfg" 2>/dev/null; then
+            echo "::warning::No $CONFIG_PATH on $DEFAULT; using the kit's defaults."
+            echo '{}' > "$cfg"
+          fi
+          get() {
+            v=$(yq -r "$1" "$cfg" 2>/dev/null | head -1 | tr -d '\r' || true)
+            if [ -z "$v" ] || [ "$v" = "null" ]; then v="$2"; fi
+            printf '%s' "$v"
+          }
+          model=$(get '.fixer.model' 'claude-sonnet-5-5')
+          setup=$(get '.fixer.setup' 'none')
+          node_version=$(get '.fixer.node_version' '22')
+
+          # fixer.verify: the commands Claude may run (and is told to run)
+          # before pushing. Each becomes one exact allowed Bash command.
+          yq -r '(.fixer.verify // []) | .[]' "$cfg" 2>/dev/null | tr -d '\r' > "$RUNNER_TEMP/verify.txt" || true
+          allowed=""; chain=""
+          while IFS= read -r cmd; do
+            [ -z "$cmd" ] && continue
+            case "$cmd" in
+              *\"*|*\`*|*\$*|*,*|*\(*|*\)*)
+                echo "::error::fixer.verify commands must be plain (no quotes, commas, brackets, backticks or \$): $cmd"
+                exit 1 ;;
+            esac
+            allowed="${allowed:+$allowed,}Bash($cmd)"
+            chain="${chain:+$chain && }$cmd"
+          done < "$RUNNER_TEMP/verify.txt"
+
+          system="After pushing, reply with what you changed and the exact git command to undo it. Never merge or approve."
+          allowed_arg=""
+          if [ -n "$chain" ]; then
+            system="$system Before pushing, run: $chain"
+            allowed_arg="--allowedTools \"$allowed\""
+          fi
+          {
+            echo "model=$model"
+            echo "setup=$setup"
+            echo "node_version=$node_version"
+            echo "allowed_arg=$allowed_arg"
+            echo "system=$system"
+          } >> "$GITHUB_OUTPUT"
+          echo "Setup: $setup · verify: ${chain:-(none)}"
+      # Node + pnpm so Claude can check its fix before pushing (fixer.setup: node-pnpm).
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        if: steps.cfg.outputs.setup == 'node-pnpm'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.cfg.outputs.setup == 'node-pnpm'
+        with:
+          node-version: ${{ steps.cfg.outputs.node_version }}
+          cache: pnpm
+      - uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          additional_permissions: |
+            actions: read
+          claude_args: |
+            --model ${{ steps.cfg.outputs.model }}
+            ${{ steps.cfg.outputs.allowed_arg }}
+            --append-system-prompt "${{ steps.cfg.outputs.system }}"

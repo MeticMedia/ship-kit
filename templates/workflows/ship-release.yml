@@ -1,0 +1,25 @@
+# Release record: tags each successful production deploy and publishes release
+# notes with a plain-English summary. The logic lives in MeticMedia/ship-kit;
+# settings live in .github/ship-kit.yml. Leave this file alone (and keep its
+# name: the kit re-runs "ship-release.yml" to write the summary).
+name: Release
+
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to summarize (e.g. v2026.12.01)
+        required: true
+
+jobs:
+  release:
+    uses: MeticMedia/ship-kit/.github/workflows/release.yml@v1
+    with:
+      tag: ${{ inputs.tag }}
+    permissions:
+      contents: write
+      actions: write
+      id-token: write
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

@@ -1,0 +1,42 @@
+# PHASE 0 SPIKE, fallback. Goes in MeticMedia/ship-kit at actions/spike-review/.
+# Only needed if Claude refuses to run inside a called workflow. A composite
+# action is a set of shared STEPS: the job itself stays in the project's own
+# workflow file, so the "must match main" check has only that file to compare.
+name: Spike review (composite)
+description: Runs Claude once inside the calling job and leaves review.md behind.
+inputs:
+  claude_code_oauth_token:
+    description: The project's Claude token.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        echo "SPIKE VERSION (composite): 1"
+        rm -f review.md
+    - uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+      with:
+        claude_code_oauth_token: ${{ inputs.claude_code_oauth_token }}
+        allowed_bots: claude
+        prompt: |
+          REPO: ${{ github.repository }}
+          PR NUMBER: ${{ github.event.pull_request.number }}
+
+          This is a plumbing test. Look at the pull request's diff. Post exactly
+          one inline comment on the first changed line saying "Spike: inline
+          comment works." Then write a file review.md containing two lines:
+          "## Claude review" and "Spike: Claude ran inside a composite action."
+        claude_args: |
+          --model claude-haiku-5-5
+          --allowedTools "Read,Write,mcp__github_inline_comment__create_inline_comment,Bash(gh pr view:*),Bash(gh pr diff:*)"
+    - shell: bash
+      if: ${{ !cancelled() }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        if [ -s review.md ]; then body="$(cat review.md)"; else body="Spike (composite): Claude did NOT produce a report."; fi
+        gh api "repos/$REPO/issues/$PR/comments" -f body="<!-- spike-review-composite -->
+        $body" > /dev/null

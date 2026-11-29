@@ -1,0 +1,25 @@
+# PHASE 0 SPIKE, fallback stub. Goes in the sandbox repo. Bigger than the
+# reusable-workflow stub (it has to hold the whole job), but still never changes.
+name: Spike review (composite)
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: MeticMedia/ship-kit/actions/spike-review@next
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

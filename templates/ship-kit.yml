@@ -1,0 +1,61 @@
+# ship-kit settings for this project. The GitHub workflows read this file from
+# the main branch (so a pull request cannot change the settings it is judged
+# by); /ship reads your working copy. Lines marked "optional" can be deleted
+# to take the kit's default.
+version: 1
+
+project:
+  name: My App
+  # One line telling the reviewer what this is.
+  description: A web app that does X, built with Y and deployed on Z.
+
+owner:
+  # The name used in messages ("needs Alex's sign-off").
+  name: Alex
+
+# Which adapter this project uses: web-vercel (ios is planned).
+profile: web-vercel
+
+checks:
+  # The exact name of the check the review waits for before judging: the job
+  # name in .github/workflows/checks.yml. Leave empty to not wait.
+  wait_for: Type check and build
+  # optional: an extra hint for the reviewer about other rows in the check list.
+  notes: '"smoke / Smoke test (preview)" may not have run yet.'
+  # What /ship runs before opening a pull request.
+  commands:
+    - pnpm exec tsc --noEmit
+    - pnpm build
+
+review:
+  # true: a BLOCK shows as a red X on "Claude approval". false: observe only.
+  enforce: true
+  # optional; the kit's default is used when this line is missing.
+  # model: claude-opus-5-5
+
+fixer:
+  # node-pnpm: install Node and pnpm so the fixer can check its work.
+  # none: the fixer relies on the checks that run after it pushes.
+  setup: node-pnpm
+  node_version: 22
+  # The only commands the fixer may run before pushing. Plain commands only
+  # (no quotes, commas or brackets).
+  verify:
+    - pnpm install --frozen-lockfile
+    - pnpm exec tsc --noEmit
+  # model: claude-sonnet-5-5
+
+release:
+  # Who the release notes are written for.
+  audience: non-technical customers
+  # model: claude-haiku-5-5
+
+# web-vercel only.
+smoke:
+  # The live address customers use. Production smoke tests run against this.
+  production_url: https://www.example.com
+  node_version: 24
+  command: pnpm smoke
+
+# optional: where the runbook lives (named in the "production is failing" issue).
+runbook: docs/shipping-runbook.md

@@ -1,0 +1,36 @@
+# Automated checks on every pull request (and on pushes to main).
+# This file belongs to the project, not to ship-kit: change the steps to suit.
+# The job's name below is what the Claude review waits for, so it must match
+# checks.wait_for in .github/ship-kit.yml.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Type check and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Type check
+        run: pnpm exec tsc --noEmit
+      - name: Build
+        run: pnpm build
+      # Remove continue-on-error once lint is clean, to make it block.
+      - name: Lint (report only)
+        run: pnpm lint
+        continue-on-error: true

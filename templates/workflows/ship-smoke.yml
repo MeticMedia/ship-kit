@@ -1,0 +1,17 @@
+# Smoke tests after each Vercel deploy (previews and production). The logic
+# lives in MeticMedia/ship-kit; the tests themselves are in tests/smoke/ and
+# the live address is smoke.production_url in .github/ship-kit.yml.
+# Leave this file alone.
+name: Smoke tests
+
+on:
+  deployment_status:
+
+jobs:
+  smoke:
+    uses: MeticMedia/ship-kit/.github/workflows/vercel-smoke.yml@v1
+    permissions:
+      contents: read
+      issues: write
+    secrets:
+      VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}

@@ -1,0 +1,17 @@
+# Sandbox stand-in for a real checks workflow: just proves that a push
+# (including one made by the fixer) starts the checks.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  checks:
+    name: Type check and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --check src/example.js

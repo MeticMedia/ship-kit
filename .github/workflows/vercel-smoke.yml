@@ -1,0 +1,119 @@
+# ship-kit, web-vercel adapter: smoke tests after each Vercel deploy.
+# A reusable workflow, called from templates/workflows/ship-smoke.yml.
+# After each deploy (previews on PRs, and production after each merge), run the
+# project's own smoke tests (Playwright, started with `pnpm smoke` unless the
+# config says otherwise) against the deployed site.
+#
+# Previews sit behind Vercel's login, so this needs the project's
+# VERCEL_AUTOMATION_BYPASS_SECRET repo secret (see the project's runbook).
+# Production runs test the live site at smoke.production_url from the config
+# (what customers see), not the deployment's own vercel.app address, and open a
+# GitHub issue assigned to the repo owner if they fail.
+#
+# Assumes a Node project using pnpm, with Playwright as a dev dependency.
+name: Smoke tests (ship-kit, Vercel)
+
+on:
+  workflow_call:
+    inputs:
+      production-environment:
+        description: >
+          A deployment counts as production when its environment name starts
+          with this. Vercel names it "Production" or "Production – <project>".
+        type: string
+        default: Production
+      config-path:
+        description: Path of the project's ship-kit config file, read from its default branch.
+        type: string
+        default: .github/ship-kit.yml
+    secrets:
+      VERCEL_AUTOMATION_BYPASS_SECRET:
+        required: false
+
+jobs:
+  smoke:
+    name: Smoke test (${{ startsWith(github.event.deployment_status.environment, inputs.production-environment) && 'production' || 'preview' }})
+    if: github.event.deployment_status.state == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    env:
+      IS_PRODUCTION: ${{ startsWith(github.event.deployment_status.environment, inputs.production-environment) }}
+      DEPLOY_URL: ${{ github.event.deployment_status.environment_url || github.event.deployment_status.target_url }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.deployment.sha }}
+      - name: Check setup
+        id: cfg
+        env:
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+          CONFIG_PATH: ${{ inputs.config-path }}
+        run: |
+          if [ -z "$VERCEL_AUTOMATION_BYPASS_SECRET" ]; then
+            echo "::error::Add the VERCEL_AUTOMATION_BYPASS_SECRET repo secret so the tests can get past Vercel's preview login."
+            exit 1
+          fi
+          cfg="$RUNNER_TEMP/ship-kit.yml"
+          git fetch --depth=1 origin "$DEFAULT"
+          if ! git show "FETCH_HEAD:$CONFIG_PATH" > "$cfg" 2>/dev/null; then
+            echo "::warning::No $CONFIG_PATH on $DEFAULT; using the kit's defaults."
+            echo '{}' > "$cfg"
+          fi
+          get() {
+            v=$(yq -r "$1" "$cfg" 2>/dev/null | head -1 | tr -d '\r' || true)
+            if [ -z "$v" ] || [ "$v" = "null" ]; then v="$2"; fi
+            printf '%s' "$v"
+          }
+          production_url=$(get '.smoke.production_url' '')
+          if [ "$IS_PRODUCTION" = "true" ] && [ -z "$production_url" ]; then
+            echo "::warning::smoke.production_url is not set in $CONFIG_PATH; testing the deployment's own address instead of the live site."
+          fi
+          if [ "$IS_PRODUCTION" = "true" ] && [ -n "$production_url" ]; then url="$production_url"; else url="$DEPLOY_URL"; fi
+          {
+            echo "SMOKE_BASE_URL=$url"
+            echo "SMOKE_COMMAND=$(get '.smoke.command' 'pnpm smoke')"
+            echo "RUNBOOK=$(get '.runbook' 'docs/shipping-runbook.md')"
+          } >> "$GITHUB_ENV"
+          echo "node_version=$(get '.smoke.node_version' '24')" >> "$GITHUB_OUTPUT"
+          echo "Testing $url"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ steps.cfg.outputs.node_version }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      # The secret goes only to the steps that use it, not to install scripts.
+      - name: Run the smoke tests
+        run: bash -c "$SMOKE_COMMAND"
+        env:
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: smoke-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+      # A red production smoke test would otherwise notify nobody (the run is
+      # started by Vercel's bot), so open an issue assigned to the owner.
+      - name: Open an issue if production is failing
+        if: failure() && env.IS_PRODUCTION == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ github.event.deployment.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="Production smoke test failed (${SHA:0:7})" \
+            -f body="The smoke test against $SMOKE_BASE_URL failed after the production deploy of $SHA.
+
+          - Failing pages and the report: $RUN_URL
+          - If customers are affected, roll back first (${RUNBOOK:-docs/shipping-runbook.md}, \"When something breaks in production\")." \
+            -f "assignees[]=$OWNER" > /dev/null
