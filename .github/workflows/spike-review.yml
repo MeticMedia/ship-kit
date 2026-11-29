@@ -1,0 +1,108 @@
+# PHASE 0 SPIKE. Goes in MeticMedia/ship-kit. Delete after the spike.
+# The smallest "Claude inside a called workflow" test: print what the called
+# workflow can see, run Claude once, post a sticky comment with the result.
+name: Spike review (called)
+
+on:
+  workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+
+jobs:
+  review:
+    name: Spike review
+    if: |
+      (github.event_name == 'pull_request' && github.event.pull_request.draft == false) ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+       github.actor == github.repository_owner && startsWith(github.event.comment.body, '/recheck'))
+    concurrency:
+      group: spike-review-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      checks: read
+      statuses: write
+      actions: read
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          ref: ${{ github.event.pull_request.head.sha || format('refs/pull/{0}/head', github.event.issue.number) }}
+      # PROBE: everything the test plan asks you to read from the log.
+      - name: Probe
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW: ${{ github.workflow }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          ACTOR: ${{ github.actor }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+        run: |
+          echo "SPIKE VERSION: 1"
+          echo "PROBE event_name=$EVENT_NAME"
+          echo "PROBE workflow=$WORKFLOW"
+          echo "PROBE workflow_ref=$WORKFLOW_REF"
+          echo "PROBE repository=$REPO actor=$ACTOR default_branch=$DEFAULT"
+          echo "PROBE yq=$(yq --version 2>&1 || echo missing)"
+          # What GitHub tells Claude's servers about this job (not secret).
+          tok=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=spike" | jq -r .value)
+          python3 -c 'import sys, json, base64
+          p = sys.argv[1].split(".")[1]
+          p += "=" * (-len(p) % 4)
+          d = json.loads(base64.urlsafe_b64decode(p))
+          for k in ("workflow_ref", "job_workflow_ref", "ref", "event_name", "repository"):
+              print("PROBE oidc." + k + "=" + str(d.get(k)))' "$tok"
+          # Rules-from-main still works inside a called workflow?
+          git fetch --depth=1 origin "$DEFAULT"
+          git show "FETCH_HEAD:README.md" | head -1 | sed 's/^/PROBE main README: /'
+          # How do check names look from here?
+          sha=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          echo "HEAD_SHA=$sha" >> "$GITHUB_ENV"
+          gh api "repos/$REPO/commits/$sha/check-runs?per_page=100" \
+            --jq '.check_runs[] | "PROBE check-run: \(.name)\t\(.status)\t\(.conclusion // "-")"' || true
+          rm -f review.md
+      - uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          allowed_bots: claude
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+
+            This is a plumbing test. Look at the pull request's diff. Post exactly
+            one inline comment on the first changed line saying "Spike: inline
+            comment works." Then write a file review.md containing two lines:
+            "## Claude review" and "Spike: Claude ran inside a called workflow."
+          claude_args: |
+            --model claude-haiku-5-5
+            --allowedTools "Read,Write,mcp__github_inline_comment__create_inline_comment,Bash(gh pr view:*),Bash(gh pr diff:*)"
+      - name: Post the sticky comment and a status
+        if: ${{ !cancelled() }}
+        run: |
+          marker="<!-- spike-review -->"
+          if [ -s review.md ]; then body="$(cat review.md)"; state=success
+          else body="## Claude review
+          Spike: Claude did NOT produce a report. See the [run log]($GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID)."; state=failure; fi
+          body="$marker
+          $body
+
+          <sub>Updated for commit $HEAD_SHA · [run log]($GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID)</sub>"
+          id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id" | head -1 || true)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body" > /dev/null
+          else
+            gh api "repos/$REPO/issues/$PR/comments" -f body="$body" > /dev/null
+          fi
+          gh api "repos/$REPO/statuses/$HEAD_SHA" -f state="$state" -f context="Spike approval" \
+            -f description="spike" > /dev/null
