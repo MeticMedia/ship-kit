@@ -63,6 +63,8 @@ are in the kit (do not reformat or re-comment them).
 | `workflows/ship-release.yml` | `.github/workflows/ship-release.yml` | nothing (web-vercel only) |
 | `workflows/ship-smoke.yml` | `.github/workflows/ship-smoke.yml` | nothing (web-vercel only) |
 | `workflows/checks.node-pnpm.yml` | `.github/workflows/checks.yml` | only if the project has no checks workflow and is Node + pnpm; adjust the steps |
+| `workflows/ship-push-alert.yml` | `.github/workflows/ship-push-alert.yml` | nothing |
+| `web-vercel/production-guard.sh` | `scripts/production-guard.sh` | web-vercel only; set `"ignoreCommand": "bash scripts/production-guard.sh"` in `vercel.json` (keep its other settings). If the Vercel project already has an Ignored Build Step in its settings, tell the owner: `vercel.json` overrides it |
 | `ship-kit.yml` | `.github/ship-kit.yml` | every value, from the answers above |
 | `rules/review-guide.md` | `.github/claude/review-guide.md` | fill every `{{...}}`, write the project's real risk list, remove the installer notes |
 | `rules/merge-policy.md` | `.github/claude/merge-policy.md` | same; keep the two baseline rules (secrets in the diff; changes under `.github/` or `.claude/` need sign-off) |
