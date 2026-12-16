@@ -66,6 +66,8 @@ A BLOCK shows as a red ✗ on **Claude approval** in the merge box, and turns gr
 4. Check that the fix is what's live. (The smoke test checks the live site, so while a
    rollback is in place it is testing the rolled-back version, not your fix.)
 
+**A direct push to `main`** (no pull request) opens a `direct-push` issue. {{GUARD_NOTE — for Vercel: "It is not deployed: Vercel shows that build as Canceled, and the next merged PR deploys it. To deploy it now in an emergency, add `SHIP_ALLOW_UNREVIEWED_DEPLOY=1` in Vercel → Settings → Environment Variables (Production), redeploy, then delete the variable."}}
+
 {{DATA_ROLLBACK_NOTE — e.g. "Database migrations do **not** roll back with the app. If a release included one, ask Claude for a rollback script before undoing." Delete if none.}}
 
 ## Changing the rules
@@ -91,6 +93,8 @@ skips its review on any PR that changes them.
 | @claude fixer | `.github/workflows/ship-fixer.yml` | same secret |
 | Release record | `.github/workflows/ship-release.yml` | same secret (summary only) |
 | Smoke tests | `.github/workflows/ship-smoke.yml` + `tests/smoke/` | `VERCEL_AUTOMATION_BYPASS_SECRET` secret |
+| Direct-push alert | `.github/workflows/ship-push-alert.yml` | nothing |
+| Production only from merged PRs (Vercel) | `vercel.json` `ignoreCommand` + `scripts/production-guard.sh` | nothing |
 | Settings | `.github/ship-kit.yml` | nothing |
 | No push to main | `.claude/settings.json` + `.claude/hooks/no-push-to-main.sh` | nothing |
 | Merge asks first, no fake sign-off | `.claude/settings.json` + `.claude/hooks/no-merge.sh` | nothing |
