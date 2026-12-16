@@ -5,6 +5,7 @@ name: Direct push alert
 
 on:
   push:
+    branches: [main]
 
 jobs:
   alert:
