@@ -23,6 +23,11 @@ on:
 jobs:
   fix:
     name: Claude fixer
+    # One fixer at a time per PR, so several @claude comments can't push to
+    # the same branch at once. A later one waits for the running one.
+    concurrency:
+      group: ship-kit-fixer-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
     if: |
       github.actor == github.repository_owner && (
         (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@claude')) ||
