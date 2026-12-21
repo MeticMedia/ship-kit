@@ -81,7 +81,15 @@ while :; do
   if [ "$state" != "open" ]; then say no-pr "PR #$pr is $state."; exit 0; fi
   if [ "$draft" = "true" ]; then say draft "Draft PRs get no review until marked ready for review."; exit 0; fi
   if [ -n "$local_head" ] && [ "$local_head" != "$head" ]; then
-    say head-mismatch "Local HEAD ${local_head:0:7} is not the PR head ${head:0:7}. Push your commits, or pull the PR's."; exit 0
+    # Just pushed? GitHub takes a few seconds to move the PR's head: if the
+    # branch on GitHub already has the local commit, wait for the PR to catch up.
+    head_ref=$(printf '%s' "$pull" | jq -r .head.ref)
+    remote_head=$(gh api "repos/$repo/git/ref/heads/$head_ref" --jq .object.sha 2>/dev/null || true)
+    if [ "$remote_head" != "$local_head" ]; then
+      say head-mismatch "Local HEAD ${local_head:0:7} is not the PR head ${head:0:7}. Push your commits, or pull the PR's."; exit 0
+    fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then say waiting "The PR hasn't picked up ${local_head:0:7} yet."; exit 0; fi
+    sleep 10; continue
   fi
 
   # Newest "Claude approval" status on the head commit.
@@ -152,5 +160,8 @@ while :; do
   if [ "$outcome" = "stalled" ] || [ "$(date +%s)" -ge "$deadline" ]; then
     say "$outcome" "$why"; exit 0
   fi
-  sleep 30
+  # Never sleep past the deadline, so the call ends when it said it would.
+  left=$(( deadline - $(date +%s) ))
+  [ "$left" -gt 30 ] && left=30
+  [ "$left" -gt 0 ] && sleep "$left"
 done

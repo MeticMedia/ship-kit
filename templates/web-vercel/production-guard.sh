@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ship-kit guardrail (copied from ship-kit templates, kit version 0.1.0).
+# ship-kit guardrail (copied from ship-kit templates, kit version 0.2.0).
 # Vercel "Ignored Build Step": only build production from merged pull requests.
 #
 # Wired up in vercel.json as  "ignoreCommand": "bash scripts/production-guard.sh"
@@ -7,10 +7,17 @@
 # exit 1 = build. Previews always build.
 #
 # A production build goes ahead only when the commit was made by GitHub itself,
-# which is what happens when a pull request is merged on github.com (merge,
-# squash or rebase). A commit pushed straight to the production branch from a
-# laptop or a Claude session is skipped: it shows as "Canceled" in Vercel and
-# the live site stays as it was. The next merged pull request deploys it.
+# which is what happens when a pull request is merged on github.com with
+# "Create a merge commit" or "Squash and merge". A commit pushed straight to the
+# production branch from a laptop or a Claude session is skipped: it shows as
+# "Canceled" in Vercel and the live site stays as it was. The next merged pull
+# request deploys it.
+#
+# Turn OFF "Allow rebase merging" in the repo's settings: a rebase merge records
+# the person who merged as the committer (tested), so it would be skipped too.
+#
+# This is a guardrail against mistakes, not a lock: anyone can set a commit's
+# committer to GitHub's address on their own computer.
 #
 # Known gap: a file edited and committed in the github.com editor straight to
 # the production branch is also made by GitHub, so it still deploys. The
