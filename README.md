@@ -26,6 +26,8 @@ The loop that takes a change from Claude Code to production with a second pair o
 | `@claude` fixer | You ask on the PR, Claude pushes the fix | **This kit** |
 | Release record | Each production deploy gets a tag, notes, and a plain-English summary | **This kit** |
 | Smoke tests (Vercel) | A browser checks the preview and the live site after each deploy; a failing live site opens an issue | **This kit** |
+| Direct-push alert | A push to `main` that didn't come from a merged PR opens an issue assigned to you | **This kit** |
+| Production guard (Vercel) | Vercel skips production builds for commits that didn't come from a merged PR | Copied into each project |
 
 Each project keeps only:
 
@@ -49,6 +51,7 @@ request cannot loosen the rules it is judged by.
   fixer.yml           the @claude fixer
   release.yml         release tag + summary
   vercel-smoke.yml    smoke tests after a Vercel deploy (web-vercel adapter)
+  push-alert.yml      issue when something lands on main without a pull request
 templates/
   workflows/          the stubs, and a starter checks workflow for Node + pnpm
   ship-kit.yml        starter settings file
@@ -130,6 +133,31 @@ as a sign-off item.
 | `smoke.node_version`, `smoke.command` | How smoke tests run | 24, `pnpm smoke` |
 | `runbook` | Path of the runbook, named in the "production is failing" issue | `docs/shipping-runbook.md` |
 | `review.model`, `fixer.model`, `release.model` | Override the Claude model for one job | the kit's choice |
+
+## Keeping `main` for merged pull requests (GitHub Free)
+
+A private repo on GitHub Free can't refuse a direct push to `main`. Three pieces make
+one harmless or at least loud. GitHub Pro's branch rules are the only real lock; these
+stay useful alongside them.
+
+- **Production guard (web-vercel).** `templates/web-vercel/production-guard.sh`, wired
+  up as Vercel's Ignored Build Step (`"ignoreCommand": "bash scripts/production-guard.sh"`
+  in `vercel.json`). A production build goes ahead only when GitHub made the commit,
+  which is what a merged PR produces. A commit pushed straight to `main` shows as
+  "Canceled" in Vercel and the live site doesn't change; the next merged PR deploys it.
+  Previews, Instant Rollback and Promote are not affected. Emergency override: set
+  `SHIP_ALLOW_UNREVIEWED_DEPLOY=1` in Vercel (Production), redeploy, remove it.
+  Gap: a commit made in the github.com editor straight to `main` still deploys.
+- **Direct-push alert.** The `ship-push-alert.yml` stub. Each push to the default branch
+  whose newest commit isn't a merged PR opens an issue labelled `direct-push`, assigned
+  to you, listing the commits. While it's open, more direct pushes are added as comments.
+- **Cloud sessions.** Claude Code only loads a repo's `.claude/` hooks when the session
+  starts inside that repo. A cloud session holding several repos starts one folder up,
+  so the guardrails are skipped. `templates/claude/cloud-session-guard.sh` is a
+  user-level hook that runs each touched repo's own hooks. Install it from the cloud
+  environment's setup script: write it to `~/.claude/hooks/` and add it as a `Bash`
+  `PreToolUse` hook in `~/.claude/settings.json`. Repos without the kit's hooks are
+  left alone.
 
 ## Known limits
 
