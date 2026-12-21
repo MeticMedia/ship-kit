@@ -1,5 +1,8 @@
-# ship-kit, web-vercel adapter: smoke tests after each Vercel deploy.
-# A reusable workflow, called from templates/workflows/ship-smoke.yml.
+# ship-kit, web-vercel adapter: smoke tests after each Vercel deploy, and a
+# scheduled check of the live site.
+# A reusable workflow, called from templates/workflows/ship-smoke.yml (after
+# each deploy) and templates/workflows/ship-scheduled-smoke.yml (on a timer).
+#
 # After each deploy (previews on PRs, and production after each merge), run the
 # project's own smoke tests (Playwright, started with `pnpm smoke` unless the
 # config says otherwise) against the deployed site.
@@ -7,10 +10,19 @@
 # Previews sit behind Vercel's login, so this needs the project's
 # VERCEL_AUTOMATION_BYPASS_SECRET repo secret (see the project's runbook).
 # Production runs test the live site at smoke.production_url from the config
-# (what customers see), not the deployment's own vercel.app address, and open a
-# GitHub issue assigned to the repo owner if they fail.
+# (what customers see), not the deployment's own vercel.app address.
 #
-# Assumes a Node project using pnpm, with Playwright as a dev dependency.
+# Scheduled mode (input `scheduled: true`) runs only the tests tagged
+# @scheduled against the live site. It catches what breaks without a deploy,
+# such as a firewall setting that starts blocking an outside service's webhook.
+#
+# When a production or scheduled run fails, one issue is opened (or, if one is
+# already open, commented on) and assigned to the repo owner. When a later run
+# passes, the issue is closed with a comment. A passing production run also
+# closes a scheduled-check issue, since it runs every test.
+#
+# Assumes a Node project using pnpm, with Playwright as a dev dependency. The
+# Node version comes from "engines.node" in package.json.
 name: Smoke tests (ship-kit, Vercel)
 
 on:
@@ -26,42 +38,57 @@ on:
         description: Path of the project's ship-kit config file, read from its default branch.
         type: string
         default: .github/ship-kit.yml
+      scheduled:
+        description: Scheduled mode, from ship-scheduled-smoke.yml. Runs the @scheduled tests against the live site.
+        type: boolean
+        default: false
     secrets:
       VERCEL_AUTOMATION_BYPASS_SECRET:
         required: false
 
 jobs:
   smoke:
-    name: Smoke test (${{ startsWith(github.event.deployment_status.environment, inputs.production-environment) && 'production' || 'preview' }})
-    if: github.event.deployment_status.state == 'success'
+    name: ${{ inputs.scheduled && 'Scheduled check (production)' || format('Smoke test ({0})', startsWith(github.event.deployment_status.environment, inputs.production-environment) && 'production' || 'preview') }}
+    if: inputs.scheduled || github.event.deployment_status.state == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       issues: write
     env:
-      IS_PRODUCTION: ${{ startsWith(github.event.deployment_status.environment, inputs.production-environment) }}
+      SCHEDULED: ${{ inputs.scheduled }}
+      IS_PRODUCTION: ${{ inputs.scheduled || startsWith(github.event.deployment_status.environment, inputs.production-environment) }}
       DEPLOY_URL: ${{ github.event.deployment_status.environment_url || github.event.deployment_status.target_url }}
     steps:
+      # Scheduled runs test main's tests against the live site; deploy runs test
+      # the deployed commit's tests.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.event.deployment.sha }}
+          ref: ${{ github.event.deployment.sha || '' }}
+          persist-credentials: false
       - name: Check setup
         id: cfg
         env:
-          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
-          DEFAULT: ${{ github.event.repository.default_branch }}
+          HAS_BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET != '' }}
+          DEFAULT: ${{ github.event.repository.default_branch || 'main' }}
           CONFIG_PATH: ${{ inputs.config-path }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$VERCEL_AUTOMATION_BYPASS_SECRET" ]; then
+          if [ "$SCHEDULED" != "true" ] && [ "$HAS_BYPASS" != "true" ]; then
             echo "::error::Add the VERCEL_AUTOMATION_BYPASS_SECRET repo secret so the tests can get past Vercel's preview login."
             exit 1
           fi
           cfg="$RUNNER_TEMP/ship-kit.yml"
-          git fetch --depth=1 origin "$DEFAULT"
-          if ! git show "FETCH_HEAD:$CONFIG_PATH" > "$cfg" 2>/dev/null; then
-            echo "::warning::No $CONFIG_PATH on $DEFAULT; using the kit's defaults."
-            echo '{}' > "$cfg"
+          if [ "$SCHEDULED" = "true" ]; then
+            # A schedule always runs on the default branch: the checkout is main.
+            cp "$CONFIG_PATH" "$cfg" 2>/dev/null || echo '{}' > "$cfg"
+          else
+            # Settings come from main, never from the deployed branch.
+            if ! gh api "repos/$GITHUB_REPOSITORY/contents/$CONFIG_PATH?ref=$DEFAULT" \
+                 -H "Accept: application/vnd.github.raw" > "$cfg" 2>/dev/null; then
+              echo "::warning::No $CONFIG_PATH on $DEFAULT; using the kit's defaults."
+              echo '{}' > "$cfg"
+            fi
           fi
           get() {
             v=$(yq -r "$1" "$cfg" 2>/dev/null | head -1 | tr -d '\r' || true)
@@ -69,17 +96,46 @@ jobs:
             printf '%s' "$v"
           }
           production_url=$(get '.smoke.production_url' '')
+          if [ "$SCHEDULED" = "true" ] && [ -z "$production_url" ]; then
+            echo "::error::Scheduled checks need smoke.production_url in $CONFIG_PATH."
+            exit 1
+          fi
           if [ "$IS_PRODUCTION" = "true" ] && [ -z "$production_url" ]; then
             echo "::warning::smoke.production_url is not set in $CONFIG_PATH; testing the deployment's own address instead of the live site."
           fi
           if [ "$IS_PRODUCTION" = "true" ] && [ -n "$production_url" ]; then url="$production_url"; else url="$DEPLOY_URL"; fi
+
+          if [ "$SCHEDULED" = "true" ]; then
+            grep=$(get '.smoke.scheduled.grep' '@scheduled')
+            # Plain tag text only: it ends up on a command line.
+            case "$grep" in *[!A-Za-z0-9@_-]*) echo "::error::smoke.scheduled.grep must be a plain tag such as @scheduled"; exit 1 ;; esac
+            command="pnpm exec playwright test --grep $grep --pass-with-no-tests"
+            browser=$(get '.smoke.scheduled.browser' 'false')
+          else
+            command=$(get '.smoke.command' 'pnpm smoke')
+            browser=true
+          fi
+
+          # One Node version per project: engines.node in package.json (Vercel
+          # reads the same field). The old smoke.node_version setting still
+          # works but is deprecated.
+          node=$(jq -r '.engines.node // empty' package.json 2>/dev/null || true)
+          if [ -z "$node" ]; then
+            node=$(get '.smoke.node_version' '')
+            if [ -n "$node" ]; then
+              echo "::warning::smoke.node_version is deprecated: set \"engines\": { \"node\": \"$node.x\" } in package.json instead."
+            fi
+          fi
           {
             echo "SMOKE_BASE_URL=$url"
-            echo "SMOKE_COMMAND=$(get '.smoke.command' 'pnpm smoke')"
+            echo "SMOKE_COMMAND=$command"
             echo "RUNBOOK=$(get '.runbook' 'docs/shipping-runbook.md')"
           } >> "$GITHUB_ENV"
-          echo "node_version=$(get '.smoke.node_version' '24')" >> "$GITHUB_OUTPUT"
-          echo "Testing $url"
+          {
+            echo "node_version=${node:-24}"
+            echo "browser=$browser"
+          } >> "$GITHUB_OUTPUT"
+          echo "Testing $url with: $command (Node ${node:-24})"
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -87,33 +143,76 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
+        if: steps.cfg.outputs.browser == 'true'
       # The secret goes only to the steps that use it, not to install scripts.
+      # Scheduled runs test the live site like an outsider: no bypass secret.
       - name: Run the smoke tests
+        id: run
         run: bash -c "$SMOKE_COMMAND"
         env:
-          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ !inputs.scheduled && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure()
+        if: failure() && steps.run.outcome == 'failure'
         with:
           name: smoke-report
           path: |
             playwright-report/
             test-results/
           retention-days: 7
-      # A red production smoke test would otherwise notify nobody (the run is
-      # started by Vercel's bot), so open an issue assigned to the owner.
-      - name: Open an issue if production is failing
-        if: failure() && env.IS_PRODUCTION == 'true'
+      # A red production or scheduled run would otherwise notify nobody (it is
+      # started by Vercel's bot or a timer), so keep one issue open, assigned to
+      # the owner, while it fails, and close it when a run passes again.
+      - name: Open, update or close the failure issue
+        if: always() && env.IS_PRODUCTION == 'true' && steps.cfg.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
-          OWNER: ${{ github.repository_owner }}
-          SHA: ${{ github.event.deployment.sha }}
+          # A failed install or browser setup counts as a failure too.
+          OUTCOME: ${{ (steps.run.outcome == 'skipped' && job.status == 'failure') && 'failure' || steps.run.outcome }}
+          SHA: ${{ github.event.deployment.sha || github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/issues" \
-            -f title="Production smoke test failed (${SHA:0:7})" \
-            -f body="The smoke test against $SMOKE_BASE_URL failed after the production deploy of $SHA.
+          if [ "$SCHEDULED" = "true" ]; then
+            label=ship-scheduled-failing
+            title="Scheduled check of the live site is failing"
+            what="The scheduled check of $SMOKE_BASE_URL (tests tagged @scheduled) failed. Nothing was deployed, so something outside the code changed: a firewall or hosting setting, an outside service, or an expired key."
+          else
+            label=ship-smoke-failing
+            title="Production smoke test is failing"
+            what="The smoke test against $SMOKE_BASE_URL failed after the production deploy of $SHA."
+          fi
+          open_issue() {
+            gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=$1&per_page=1" --jq '.[0].number // empty'
+          }
+          if [ "$OUTCOME" = "failure" ]; then
+            n=$(open_issue "$label")
+            if [ -n "$n" ]; then
+              gh api "repos/$GITHUB_REPOSITORY/issues/$n/comments" \
+                -f body="Still failing: $RUN_URL" > /dev/null
+              echo "Commented on the open issue #$n."
+              exit 0
+            fi
+            # Assign the owner when it is a person (an organization can't be assigned).
+            owner_type=$(gh api "repos/$GITHUB_REPOSITORY" --jq .owner.type 2>/dev/null || echo "")
+            assignee=()
+            if [ "$owner_type" = "User" ]; then assignee=(-f "assignees[]=$GITHUB_REPOSITORY_OWNER"); fi
+            gh api "repos/$GITHUB_REPOSITORY/issues" \
+              -f title="$title" \
+              -f body="$what
 
-          - Failing pages and the report: $RUN_URL
-          - If customers are affected, roll back first (${RUNBOOK:-docs/shipping-runbook.md}, \"When something breaks in production\")." \
-            -f "assignees[]=$OWNER" > /dev/null
+          - Failing checks and the report: $RUN_URL
+          - If customers are affected, roll back first (${RUNBOOK:-docs/shipping-runbook.md}, \"When something breaks in production\").
+          - This issue closes itself when a later run passes." \
+              -f "labels[]=$label" "${assignee[@]}" > /dev/null
+            echo "Opened an issue."
+          elif [ "$OUTCOME" = "success" ]; then
+            labels="$label"
+            # A passing production run ran every test, scheduled ones included.
+            if [ "$SCHEDULED" != "true" ]; then labels="$labels ship-scheduled-failing"; fi
+            for l in $labels; do
+              n=$(open_issue "$l")
+              [ -n "$n" ] || continue
+              gh api "repos/$GITHUB_REPOSITORY/issues/$n/comments" -f body="Passing again: $RUN_URL" > /dev/null
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$n" -f state=closed -f state_reason=completed > /dev/null
+              echo "Closed #$n."
+            done
+          fi

@@ -4,7 +4,7 @@
 # On GitHub Free a private repo can't stop a direct push to main. This makes
 # one impossible to miss: each push to the default branch whose newest commit
 # isn't the result of a merged pull request opens a GitHub issue assigned to the
-# repo owner (so they get an email), listing the commits that skipped review.
+# repo owner when the owner is a person (so they get an email), listing the commits that skipped review.
 # While an alert issue is open, further direct pushes are added to it as
 # comments instead of opening more issues. Close it once you've dealt with it.
 name: Direct push alert (ship-kit)
@@ -95,10 +95,15 @@ jobs:
             exit 0
           fi
 
+          # Assign the owner when it is a person (an organization can't be assigned).
+          assignee=()
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .owner.type 2>/dev/null)" = "User" ]; then
+            assignee=(-f "assignees[]=$OWNER")
+          fi
           gh api "repos/$GITHUB_REPOSITORY/issues" \
             -f title="Direct push to $BRANCH ($short): not reviewed" \
             -f "labels[]=$LABEL" \
-            -f "assignees[]=$OWNER" \
+            "${assignee[@]}" \
             -f body="$details
 
           **What this means**

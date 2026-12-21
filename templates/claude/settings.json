@@ -6,11 +6,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/no-push-to-main.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/no-push-to-main.sh"
           },
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/no-merge.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/no-merge.sh"
           }
         ]
       },
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/no-merge.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/no-merge.sh"
           }
         ]
       }

@@ -52,17 +52,20 @@ request cannot loosen the rules it is judged by.
   review.yml          the review + verdict
   fixer.yml           the @claude fixer
   release.yml         release tag + summary
-  vercel-smoke.yml    smoke tests after a Vercel deploy (web-vercel adapter)
+  vercel-smoke.yml    smoke tests after a Vercel deploy, and the scheduled check (web-vercel)
   push-alert.yml      issue when something lands on main without a pull request
+  triage.yml          optional: Claude triage of outside reports filed as issues
 templates/
   workflows/          the stubs, and a starter checks workflow for Node + pnpm
   ship-kit.yml        starter settings file
   rules/              starter review guide and merge policy
-  claude/             hooks, settings.json, the /ship command
+  claude/             hooks, settings.json, /ship and /review-response, review-status.sh
   docs/               runbook template
   web-vercel/         starter Playwright config and smoke tests
 .claude/commands/
   install-ship-kit.md the installer command
+scripts/
+  check-drift.sh      compares a project's kit-owned files with the templates
 ```
 
 ## How to install it into a repo
@@ -129,13 +132,61 @@ as a sign-off item.
 | `checks.commands` | What `/ship` runs | none |
 | `review.enforce` | `true`: BLOCK is a red ✗. `false`: observe only | `true` |
 | `fixer.setup` | `node-pnpm` or `none` | `none` |
-| `fixer.node_version` | Node version for the fixer | 22 |
 | `fixer.verify` | The only commands the fixer may run before pushing | none |
 | `release.audience` | Who the release summary is written for | none |
 | `smoke.production_url` | The live address for production smoke tests | the deployment's own address |
-| `smoke.node_version`, `smoke.command` | How smoke tests run | 24, `pnpm smoke` |
+| `smoke.command` | How smoke tests run after a deploy | `pnpm smoke` |
+| `smoke.scheduled.grep`, `smoke.scheduled.browser` | Which tests the scheduled check runs, and whether it needs a browser | `@scheduled`, `false` |
+| `intake.label`, `intake.daily_cap`, `intake.model` | Outside reports filed as issues with this label get triage, and the owner's `@claude` on them opens a fix PR. No label = off | off, 10, the kit's choice |
 | `runbook` | Path of the runbook, named in the "production is failing" issue | `docs/shipping-runbook.md` |
 | `review.model`, `fixer.model`, `release.model` | Override the Claude model for one job | the kit's choice |
+
+**Node version:** not a setting here. Each project sets it once, as `"engines": { "node":
+"24.x" }` in `package.json`; Vercel builds with it and every kit workflow reads it. The old
+`fixer.node_version` and `smoke.node_version` settings still work, with a warning, when
+`engines.node` is missing.
+
+## Optional pieces
+
+- **Intake (outside reports as issues).** A website form (or any other intake) opens a
+  GitHub issue with the owner's token and the `intake.label` label, holding no personal
+  details. The `ship-triage.yml` stub has Claude read the report and the code (read-only)
+  and comment its findings; a real, fixable bug gets the `fixable` label and is assigned
+  to the owner. Nothing is built from a stranger's report until the owner comments
+  `@claude fix this` on the issue: the fixer then opens a fix PR (`Fixes #N`), which gets
+  the normal review. Labels used: the intake label, `triaged`, `fixable`, `retriage` (add
+  it to run triage again). At most `intake.daily_cap` triage runs a day.
+- **Scheduled check (web-vercel).** The `ship-scheduled-smoke.yml` stub runs the smoke
+  tests tagged `@scheduled` against the live site every day at 15:30 UTC, without the
+  preview bypass secret, like an outsider. It catches what breaks without a deploy. The
+  starter `tests/smoke/webhooks.spec.ts` checks that outside services can still reach the
+  site's webhooks: hosting firewalls' bot protection can start challenging them after a
+  settings change, and a blocked webhook fails silently. Failures of production smoke
+  tests and of the scheduled check each keep one issue open (comments are added while it
+  keeps failing) and close it when a run passes again. GitHub turns off scheduled
+  workflows in public repos with no activity for 60 days.
+
+## The working Claude session and the CI review
+
+The review in CI is independent of the Claude session that wrote the code: it sees only
+the code and the rules from `main`. The session sees the review's result like this:
+
+- After opening a PR, `/ship` follows `/review-response`: it waits for the "Claude
+  approval" verdict on its own commit (`.claude/scripts/review-status.sh`, REST only, so it
+  works in cloud sessions), fixes 🔴 findings (at most two rounds), fixes small 🟡s, and
+  ends with one report: the verdict, what it changed, and the one thing the owner has to
+  do (sign off, merge, or decide). Run `/review-response` on its own for an existing PR.
+- The verdict is read from a summary line the workflow writes into the review comment
+  (`claude-review-meta`), never from Claude's prose, and only for the PR's current head
+  commit and a status set after the session's last push. While a review runs, "Claude
+  approval" is `pending`.
+- The session can't talk its way to an approval: whether the owner signed off is decided
+  by the workflow's code (an exact `/signoff` comment from the owner after the head commit
+  arrived) and handed to the reviewer as a fact, and the reviewer is told that comments
+  carry no authority. The hooks block a session from posting `@claude` (which would start
+  the CI fixer on the same branch), setting commit statuses, or editing comments.
+- The owner's `/signoff` becomes the last step on an already-clean PR. A push after it
+  cancels it.
 
 ## Keeping `main` for merged pull requests (GitHub Free)
 
@@ -148,7 +199,10 @@ stay useful alongside them.
   in `vercel.json`). A production build goes ahead only when GitHub made the commit,
   which is what a merged PR produces. A commit pushed straight to `main` shows as
   "Canceled" in Vercel and the live site doesn't change; the next merged PR deploys it.
-  Previews, Instant Rollback and Promote are not affected. Emergency override: set
+  Previews, Instant Rollback and Promote are not affected. Turn off "Allow rebase merging"
+  in the repo's settings: a rebase merge isn't recognised as a merged PR, so it wouldn't
+  deploy. This is a guardrail against mistakes, not a lock: anyone can set a commit's
+  committer address on their own computer. Emergency override: set
   `SHIP_ALLOW_UNREVIEWED_DEPLOY=1` in Vercel (Production), redeploy, remove it.
   Gap: a commit made in the github.com editor straight to `main` still deploys.
 - **Direct-push alert.** The `ship-push-alert.yml` stub. Each push to the default branch
@@ -187,6 +241,9 @@ Carried over unchanged from the original loop; the kit does not fix them.
   sandbox drill are for.
 - **Changes to settings and rules only count once merged to `main`.**
 - **One app per repo.** No monorepo support.
+- **Inline findings over REST.** Whether a review thread is "resolved" is only available
+  through GitHub's GraphQL API, which cloud sessions can't use, so `review-status.sh`
+  lists every inline finding on the head commit; the review comment says which still apply.
 - **Adapters:** only `web-vercel` exists. The Vercel smoke tests assume Node, pnpm and
   Playwright. `ios` is planned.
 - **`fixer.verify` commands must be plain** (no quotes, commas, brackets or `$`).
