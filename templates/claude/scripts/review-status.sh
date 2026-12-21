@@ -160,5 +160,8 @@ while :; do
   if [ "$outcome" = "stalled" ] || [ "$(date +%s)" -ge "$deadline" ]; then
     say "$outcome" "$why"; exit 0
   fi
-  sleep 30
+  # Never sleep past the deadline, so the call ends when it said it would.
+  left=$(( deadline - $(date +%s) ))
+  [ "$left" -gt 30 ] && left=30
+  [ "$left" -gt 0 ] && sleep "$left"
 done
