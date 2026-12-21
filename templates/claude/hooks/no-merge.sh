@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ship-kit guardrail (copied from ship-kit templates, kit version 0.2.0).
+# ship-kit guardrail (copied from ship-kit templates, kit version 0.2.1).
 # Claude Code guardrail: merging is the owner's call, and "/signoff" is the
 # owner's word.
 # Runs before every Bash command and GitHub tool call Claude makes in this repo.
@@ -40,7 +40,7 @@ block_signoff() {
   exit 2
 }
 # A gh command (the word "gh", not "rough") or a GitHub tool call.
-if printf '%s' "$input" | grep -qE '(^|[^A-Za-z0-9_])gh |mcp__github__'; then is_gh=true; else is_gh=false; fi
+if printf '%s' "$input" | grep -qE '(^|[^A-Za-z0-9_]|\\[nrt])gh |mcp__github__'; then is_gh=true; else is_gh=false; fi
 case "$is_gh" in
   true)
     case "$input" in *"$signoff"*) block_signoff ;; esac
