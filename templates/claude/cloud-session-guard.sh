@@ -10,8 +10,23 @@
 # .claude/hooks/*.sh guardrails as if the session had been started there.
 # Repos without the kit's hooks are left alone.
 #
-# Installed by the cloud environment's setup script into ~/.claude/hooks/ and
-# registered in ~/.claude/settings.json (see the kit README, "Cloud sessions").
+# Only repos you own are trusted: a repo's hooks run only when its "origin"
+# remote is on github.com under one of TRUSTED_OWNERS. Without this, any repo
+# cloned into the session with files of these names would get to run code,
+# skipping the trust prompt Claude Code shows for a project's own hooks.
+# With TRUSTED_OWNERS left empty, no repo's hooks run.
+#
+# This is a guardrail against mistakes, not a lock: it reads the command text
+# before it runs, so it can be sidestepped on purpose.
+#
+# Installed by the cloud environment's setup script (or by hand, for local
+# sessions started in a folder above your repos) into ~/.claude/hooks/ and
+# registered in ~/.claude/settings.json as `bash ~/.claude/hooks/...` (see
+# the kit README, "Sessions that hold several repos").
+
+# GitHub owners (users or organizations) whose repos' hooks may run, separated
+# by spaces. Set by the installer.
+TRUSTED_OWNERS="{{GITHUB_OWNER}}"
 
 input=$(cat)
 
@@ -43,6 +58,13 @@ out=""
 while IFS= read -r d; do
   [ -d "$d" ] || continue
   top=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null) || continue
+  origin=$(git -C "$top" remote get-url origin 2>/dev/null) || continue
+  trusted=false
+  for o in $TRUSTED_OWNERS; do
+    case "$o" in *[!A-Za-z0-9-]*) continue ;; esac
+    if printf '%s\n' "$origin" | grep -qiE "(^|[/@])github\.com[:/]$o/"; then trusted=true; fi
+  done
+  [ "$trusted" = true ] || continue
   for hook in no-push-to-main.sh no-merge.sh; do
     h="$top/.claude/hooks/$hook"
     [ -f "$h" ] || continue
@@ -50,8 +72,12 @@ while IFS= read -r d; do
     rc=$?
     if [ "$rc" -eq 2 ]; then
       status=2
-    elif [ -n "$res" ] && [ -z "$out" ]; then
-      out="$res"
+    elif [ -n "$res" ]; then
+      # Keep the strictest answer: one repo's "ask" must not be hidden behind
+      # another repo's output.
+      if [ -z "$out" ] || { printf '%s' "$res" | grep -q '"ask"' && ! printf '%s' "$out" | grep -q '"ask"'; }; then
+        out="$res"
+      fi
     fi
   done
 done <<< "$dirs"

@@ -154,13 +154,17 @@ stay useful alongside them.
 - **Direct-push alert.** The `ship-push-alert.yml` stub. Each push to the default branch
   whose newest commit isn't a merged PR opens an issue labelled `direct-push`, assigned
   to you, listing the commits. While it's open, more direct pushes are added as comments.
-- **Cloud sessions.** Claude Code only loads a repo's `.claude/` hooks when the session
-  starts inside that repo. A cloud session holding several repos starts one folder up,
-  so the guardrails are skipped. `templates/claude/cloud-session-guard.sh` is a
-  user-level hook that runs each touched repo's own hooks. Install it from the cloud
-  environment's setup script: write it to `~/.claude/hooks/` and add it as a `Bash`
-  `PreToolUse` hook in `~/.claude/settings.json`. Repos without the kit's hooks are
-  left alone.
+- **Sessions that hold several repos.** Claude Code only loads a repo's `.claude/` hooks
+  when the session starts inside that repo. A cloud session holding several repos starts
+  one folder up, and so does a local session started in a parent folder, so the
+  guardrails are skipped. `templates/claude/cloud-session-guard.sh` is a user-level hook
+  that runs each touched repo's own hooks. Set `TRUSTED_OWNERS` in it to your GitHub
+  user or organization: only repos whose `origin` is under one of those owners get their
+  hooks run, so a stranger's repo cloned into the session can't run code through it.
+  Install it into `~/.claude/hooks/` (from the cloud environment's setup script, or by
+  hand on your computer) and register it in `~/.claude/settings.json` as a `Bash`
+  `PreToolUse` hook whose command is `bash ~/.claude/hooks/cloud-session-guard.sh`
+  (calling it through `bash` keeps it working even if the file loses its first line).
 
 ## Known limits
 
