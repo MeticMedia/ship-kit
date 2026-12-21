@@ -4,6 +4,9 @@
 # to take the kit's default.
 version: 1
 
+# The Node version is not set here: it is "engines.node" in package.json
+# (for example "24.x"), which Vercel and every kit workflow read.
+
 project:
   name: My App
   # One line telling the reviewer what this is.
@@ -37,7 +40,6 @@ fixer:
   # node-pnpm: install Node and pnpm so the fixer can check its work.
   # none: the fixer relies on the checks that run after it pushes.
   setup: node-pnpm
-  node_version: 22
   # The only commands the fixer may run before pushing. Plain commands only
   # (no quotes, commas or brackets).
   verify:
@@ -54,8 +56,21 @@ release:
 smoke:
   # The live address customers use. Production smoke tests run against this.
   production_url: https://www.example.com
-  node_version: 24
   command: pnpm smoke
+  # optional: the scheduled check (ship-scheduled-smoke.yml) runs the tests
+  # tagged with this. Plain HTTP checks by default; set browser: true if a
+  # scheduled test opens pages.
+  # scheduled:
+  #   grep: "@scheduled"
+  #   browser: false
+
+# optional: outside reports arriving as GitHub issues (ship-triage.yml). Issues
+# with this label, opened by the owner's account (for example from the website's
+# "report a bug" form), get a Claude triage; "@claude fix this" from the owner
+# on one opens a fix PR. Delete this section to turn it off.
+# intake:
+#   label: from-website
+#   daily_cap: 10
 
 # optional: where the runbook lives (named in the "production is failing" issue).
 runbook: docs/shipping-runbook.md

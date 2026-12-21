@@ -1,0 +1,22 @@
+# A scheduled check of the live site: runs the smoke tests tagged @scheduled
+# against smoke.production_url, once a day (and on demand from the Actions
+# tab). It catches what breaks without a deploy, such as a firewall setting
+# that starts blocking an outside service's webhook. A failure opens an issue
+# assigned to the repo owner; the next passing run closes it. The logic lives
+# in MeticMedia/ship-kit. Leave this file alone, so it stays identical to the
+# kit template in every project.
+name: Scheduled check
+
+on:
+  schedule:
+    - cron: "30 15 * * *" # every day at 15:30 UTC
+  workflow_dispatch:
+
+jobs:
+  check:
+    uses: MeticMedia/ship-kit/.github/workflows/vercel-smoke.yml@v1
+    with:
+      scheduled: true
+    permissions:
+      contents: read
+      issues: write

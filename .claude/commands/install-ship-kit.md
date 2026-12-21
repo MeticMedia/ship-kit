@@ -23,7 +23,8 @@ Ground rules for this command:
 
 Work out, and note what you could not work out:
 - Default branch (`git symbolic-ref refs/remotes/origin/HEAD`), repo owner and name, and
-  whether the repo is public or private (`gh repo view --json visibility,owner,name`).
+  whether the repo is public or private (`gh api repos/<owner>/<repo>`), and which merge
+  methods it allows (`allow_rebase_merge`: see the checklist).
 - Stack and package manager (`package.json` and lockfile, `Package.swift`, an Xcode
   project, and so on), and the commands that type-check, build, lint and test it.
 - Existing workflows in `.github/workflows/`: is there a checks workflow already, and
@@ -50,6 +51,10 @@ Offer your best guess for each; ask only what you could not work out.
 8. Enforce: should a BLOCK show as a red ✗ (recommended), or observe only to start?
 9. The three or four things that must never merge without the owner's sign-off, and
    anything that should always block.
+10. Optional pieces: does an outside form (for example "report a bug" on the website)
+    open GitHub issues? If so, with which label (intake)? Do outside services call the
+    site's webhooks (payments, shipping, e-signature)? If so, which addresses, for the
+    daily scheduled check?
 
 ## 3. Write the files
 
@@ -63,16 +68,20 @@ are in the kit (do not reformat or re-comment them).
 | `workflows/ship-release.yml` | `.github/workflows/ship-release.yml` | nothing (web-vercel only) |
 | `workflows/ship-smoke.yml` | `.github/workflows/ship-smoke.yml` | nothing (web-vercel only) |
 | `workflows/checks.node-pnpm.yml` | `.github/workflows/checks.yml` | only if the project has no checks workflow and is Node + pnpm; adjust the steps |
-| `workflows/ship-push-alert.yml` | `.github/workflows/ship-push-alert.yml` | only `main`, if the default branch has another name |
+| `workflows/ship-push-alert.yml` | `.github/workflows/ship-push-alert.yml` | nothing (assumes the default branch is `main`) |
+| `workflows/ship-triage.yml` | `.github/workflows/ship-triage.yml` | nothing; only with intake (set `intake.label` in the config) |
+| `workflows/ship-scheduled-smoke.yml` | `.github/workflows/ship-scheduled-smoke.yml` | nothing; web-vercel only, when there are `@scheduled` tests (webhooks.spec.ts) |
 | `web-vercel/production-guard.sh` | `scripts/production-guard.sh` | web-vercel only; set `"ignoreCommand": "bash scripts/production-guard.sh"` in `vercel.json` (keep its other settings). If the Vercel project already has an Ignored Build Step in its settings, tell the owner: `vercel.json` overrides it |
 | `ship-kit.yml` | `.github/ship-kit.yml` | every value, from the answers above |
+| (none) | `package.json` | set `"engines": { "node": "<major>.x" }`: the project's one Node version, read by Vercel and every kit workflow. Match what production runs today (Vercel → Settings → Build and Deployment → Node.js Version). Remove `.nvmrc` and any `node-version:` numbers in the project's own workflows (use `node-version-file: package.json`) |
 | `rules/review-guide.md` | `.github/claude/review-guide.md` | fill every `{{...}}`, write the project's real risk list, remove the installer notes |
 | `rules/merge-policy.md` | `.github/claude/merge-policy.md` | same; keep the two baseline rules (secrets in the diff; changes under `.github/` or `.claude/` need sign-off) |
-| `claude/hooks/*.sh` | `.claude/hooks/` | set `OWNER_NAME` in `no-merge.sh` and `PROTECTED_BRANCH` in `no-push-to-main.sh`; keep them executable |
+| `claude/hooks/*.sh` | `.claude/hooks/` | nothing (the owner's name comes from `owner.name` in the config); only if the default branch isn't `main`, set `PROTECTED_BRANCH` in `no-push-to-main.sh`; keep them executable |
+| `claude/scripts/review-status.sh` | `.claude/scripts/review-status.sh` | nothing; keep it executable |
 | `claude/settings.json` | `.claude/settings.json` | if one exists, merge the two `PreToolUse` entries into it |
-| `claude/commands/ship.md` | `.claude/commands/ship.md` | replace `main` if the default branch has another name |
+| `claude/commands/ship.md`, `claude/commands/review-response.md` | `.claude/commands/` | nothing |
 | `docs/shipping-runbook.md` | `docs/shipping-runbook.md` | fill every `{{...}}`, delete what doesn't apply |
-| `web-vercel/playwright.config.ts`, `web-vercel/tests/smoke/*` | same paths at the project root | web-vercel only; fill in the page lists; add `"smoke": "playwright test"` to `package.json` scripts and `@playwright/test` as a dev dependency; ignore `playwright-report/` and `test-results/` in `.gitignore` |
+| `web-vercel/playwright.config.ts`, `web-vercel/tests/smoke/*` | same paths at the project root | web-vercel only; fill in the page lists and the webhook list (delete `webhooks.spec.ts` if there are none); add `"smoke": "playwright test"` to `package.json` scripts and `@playwright/test` as a dev dependency; ignore `playwright-report/` and `test-results/` in `.gitignore` |
 
 Checks before you go on:
 - `checks.wait_for` in the config is exactly the job name in the checks workflow.
@@ -82,6 +91,7 @@ Checks before you go on:
   `echo '{"tool_input":{"command":"git push origin main"}}' | .claude/hooks/no-push-to-main.sh`
   must exit with code 2, and the same with `git status` must exit 0.
 - Every YAML file you wrote parses.
+- `bash <kit>/scripts/check-drift.sh <project>` reports no DIFFERS or MISSING lines.
 
 ## 4. Open the pull request
 
@@ -106,6 +116,12 @@ Print this, filled in, as the last thing you say:
       Settings → Deployment Protection → Protection Bypass for Automation).
 - [ ] If the kit repo is private: in the kit repo → Settings → Actions → General →
       Access, allow this repo to use its workflows.
+- [ ] Settings → General → Pull Requests: turn **off** "Allow rebase merging" (keep merge
+      and/or squash). The production guard can only recognise merge and squash commits
+      as made by GitHub, so a rebase-merged PR would not deploy.
+- [ ] Sessions that hold several repos, or start in a folder above your repos: install
+      `templates/claude/cloud-session-guard.sh` as a user-level hook (kit README, "Sessions
+      that hold several repos") with `TRUSTED_OWNERS` set to this repo's owner.
 - [ ] Settings → Actions → General → Workflow permissions: nothing to change (the stubs
       ask for what they need), but "Allow GitHub Actions to create and approve pull
       requests" should stay off.
@@ -124,7 +140,9 @@ Print this, filled in, as the last thing you say:
 When run in a project that already has `.github/ship-kit.yml`:
 - Do not touch the stubs unless the kit's copy differs; if it does, say so clearly,
   because a PR that changes a stub gets no Claude review.
-- Compare the hooks, `settings.json` entries and `/ship` command with the kit's
-  templates (ignoring the `OWNER_NAME` and `PROTECTED_BRANCH` lines) and offer to update them.
+- Run `bash <kit>/scripts/check-drift.sh <project>` with the kit checked out at the
+  channel the project follows, and offer to replace every file it lists as DIFFERS or
+  MISSING with the kit's copy (kit-owned files hold no settings, so they are copied
+  as they are). Move settings it flags as OLD (`node_version`) to `engines.node`.
 - Add any new config fields with their default values, as comments.
 - Never rewrite `review-guide.md`, `merge-policy.md` or the runbook; offer suggestions instead.

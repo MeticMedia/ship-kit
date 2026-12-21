@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ship-kit guardrail (copied from ship-kit templates, kit version 0.1.0).
+# ship-kit guardrail (copied from ship-kit templates, kit version 0.2.0).
 # Claude Code guardrail: block Claude from pushing straight to the protected
 # branch. Everything Claude ships goes through a pull request (use /ship).
 # Runs before every Bash command Claude makes in this repo; exit 2 = block.
