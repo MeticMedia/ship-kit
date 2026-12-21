@@ -86,7 +86,10 @@ jobs:
               echo "First tracked release."
             fi
           } > notes.md
-          gh release create "$tag" --target "$SHA" --title "$tag" --notes-file notes.md --generate-notes
+          # Name the previous tag for GitHub's notes too: left to itself, GitHub
+          # skips same-day "-2"/"-3" tags (it reads them as pre-releases) and
+          # repeats changes that an earlier release already listed.
+          gh release create "$tag" --target "$SHA" --title "$tag" --notes-file notes.md --generate-notes ${prev:+--notes-start-tag "$prev"}
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Ask for a plain-English summary
         if: steps.tag.outputs.tag != ''

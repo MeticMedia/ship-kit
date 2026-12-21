@@ -9,7 +9,7 @@ ask whenever something does not match what a step expects.
 You need two things on disk: the **kit** (this repository, with its `templates/` folder)
 and the **project** (the repository being set up: $ARGUMENTS, or the current folder if
 that is empty). If you can't find the kit's `templates/` folder, ask where the kit is
-checked out, or fetch the files from `https://github.com/MeticMedia/ship-kit` at tag `v1`.
+checked out, or fetch the files from `https://github.com/MeticMedia/ship-kit` on the `v1` branch.
 
 Ground rules for this command:
 - Work on a new branch in the project (for example `ship-kit-install`). Never push to

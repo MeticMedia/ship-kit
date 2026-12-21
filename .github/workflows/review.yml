@@ -100,6 +100,10 @@ jobs:
             git show "FETCH_HEAD:.github/claude/$f" > "$RUNNER_TEMP/rules/$f"
           done
           cp "$RUNNER_TEMP/rules/"*.md .
+          # Nothing after this needs git credentials. Remove the job token from
+          # .git/config so the reviewer can't read it (or be talked into
+          # quoting it) while it reads the PR's files.
+          git config --local --unset-all http.https://github.com/.extraheader || true
           echo "RULES=$RUNNER_TEMP/rules" >> "$GITHUB_ENV"
 
           cfg="$RUNNER_TEMP/ship-kit.yml"
@@ -180,6 +184,11 @@ jobs:
           fi
           echo "RECHECK_ONLY=$recheck" >> "$GITHUB_ENV"
           echo "Re-check only: $recheck"
+          # Strip the wrapper this workflow adds (marker, shadow banner, "Updated
+          # for commit" line), so a carried-forward report isn't wrapped twice.
+          sed -i -e '/^<!-- claude-review\(-shadow\)\? -->$/d' \
+            -e '/^> \*\*Shadow run of ship-kit\.\*\*/d' \
+            -e '/^<sub>Updated for commit /d' previous-report.md
           # Never let a review.md from the PR's own files stand in for Claude's.
           rm -f review.md
       - uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
@@ -238,6 +247,10 @@ jobs:
         run: |
           marker="$MARKER"
           if [ -s review.md ]; then
+            # Drop any wrapper lines Claude copied in; they are added below.
+            sed -i -e '/^<!-- claude-review\(-shadow\)\? -->$/d' \
+              -e '/^> \*\*Shadow run of ship-kit\.\*\*/d' \
+              -e '/^<sub>Updated for commit /d' review.md
             verdict=$(grep -oE '^#+ *Claude approval: (APPROVE|BLOCK)' review.md | head -1 | awk '{print $NF}' || true)
             body="$(cat review.md)"
           else

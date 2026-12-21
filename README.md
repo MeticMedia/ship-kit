@@ -2,8 +2,10 @@
 
 One shared copy of the "ship loop", used by every project.
 
-Status: proven in a sandbox, not yet on a real project. Branch `next` is the test
-channel; `v1` will be created once a real web project has run the kit in shadow mode.
+Status: `v1` is the stable channel, created 16 Dec 2026 after the kit ran in shadow mode
+next to an existing review setup on a real web project (verdicts agreed on every push of
+9 pull requests) and ran on its own on a second one (review, release and production smoke).
+Branch `next` is the test channel.
 
 - **Phase 0 spike (29 Nov 2026):** the kit runs as a called workflow; GitHub's
   "must match main" check looks only at the project's stub, so `next` can sit ahead of
@@ -11,7 +13,7 @@ channel; `v1` will be created once a real web project has run the kit in shadow 
   tags. Full table: `docs/planning/spike/RESULTS.md`.
 - **Phase 1 drill (29 Nov 2026):** the full kit passed planted bug → BLOCK → `@claude`
   fix → APPROVE → `/recheck` → sign-off item BLOCK → `/signoff` APPROVE → new push BLOCK.
-  Release and Vercel smoke are not yet proven.
+  Release and Vercel smoke were proven later on real projects.
 
 ## What it is
 
@@ -88,12 +90,13 @@ By hand, it is the same thing: copy the files listed in the installer's table fr
 
 ## How updates flow
 
-Projects don't copy the workflow logic; their stubs point at a **tag** in this repo.
-There are two tags, and both are moved by hand:
+Projects don't copy the workflow logic; their stubs point at a **channel** in this repo.
+Channels are branches (not tags), and both are moved by hand. Never create a tag with
+the same name as a channel: `@v1` would then be ambiguous.
 
-| Tag | Who follows it | What it is for |
+| Channel | Who follows it | What it is for |
 |---|---|---|
-| `next` | Only the sandbox repo | Trying a change before anyone depends on it |
+| `next` | The sandbox repo, and any project trying a change early | Trying a change before anyone depends on it |
 | `v1` | Every real project | The version in use |
 
 A change goes: PR into this repo's `main` → move `next` to it → run the drill in the
@@ -101,7 +104,7 @@ sandbox (a planted bug gets a BLOCK; fix it; `/recheck`; `/signoff`; APPROVE; a 
 push cancels the sign-off) → move `v1` to the same commit. From that moment every
 project uses the new version, with no PR in any of them.
 
-- **To undo an update**, move `v1` back to the previous commit. Keep a dated tag
+- **To undo an update**, move `v1` back to the previous commit. Keep a dated branch
   (for example `v1-2026-12-01`) each time you move it so there is something to go back to.
 - **What is not updated this way:** the copied files (hooks, `/ship`, runbook, stubs).
   Re-run `/install-ship-kit` in a project to compare them with the kit and update them.
@@ -110,8 +113,8 @@ project uses the new version, with no PR in any of them.
 - **A change that would break old settings files** (renaming a setting, say) goes out as
   `v2`, and projects move to it one at a time.
 
-Whoever can move `v1` controls the review in every project. Protect `main` and the `v1`
-and `next` tags in this repo's settings (free on a public repo), and treat a change here
+Whoever can move `v1` controls the review in every project. Protect the `main`, `v1`
+and `next` branches in this repo's settings (no force-push, no deletion) (free on a public repo), and treat a change here
 as a sign-off item.
 
 ## Settings reference (`.github/ship-kit.yml`)
