@@ -93,19 +93,34 @@ jobs:
       STATUS_CONTEXT: ${{ inputs.shadow && 'Claude approval (shadow)' || 'Claude approval' }}
     steps:
       # Mark the review as running on the PR's head commit straight away.
+      # A run started by a push (or by opening the PR) marks the moment this
+      # head commit arrived on THIS PR, with a description naming the PR. The
+      # sign-off rule below only counts a /signoff posted after that moment.
+      # (Commit dates can be set by whoever makes the commit, and statuses
+      # belong to a commit, not a PR, so neither is used on its own: a commit
+      # pushed back onto the PR, or one reviewed in another PR, starts over.)
       - name: Set "Claude approval" to pending
+        env:
+          IS_PUSH: ${{ github.event_name == 'pull_request' }}
         run: |
           sha=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha || echo "")
           echo "HEAD_SHA=$sha" >> "$GITHUB_ENV"
           [ -n "$sha" ] || exit 0
-          # When this head commit first got a review status: the moment it
-          # arrived, for the sign-off rule below (commit dates can be set by
-          # whoever makes the commit, so they are not used).
-          first=$(gh api "repos/$REPO/commits/$sha/statuses?per_page=100" \
-            --jq "[.[] | select(.context == \"$STATUS_CONTEXT\")] | last | .created_at // empty" || true)
-          echo "HEAD_SEEN_AT=${first:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" >> "$GITHUB_ENV"
+          arrived="New commit on PR #$PR: review running"
+          if [ "$IS_PUSH" = "true" ]; then
+            desc="$arrived"
+            seen=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          else
+            desc="Review running"
+            # The newest "arrived" mark for this commit on this PR (statuses come newest first).
+            seen=$(gh api "repos/$REPO/commits/$sha/statuses?per_page=100" \
+              --jq "[.[] | select(.context == \"$STATUS_CONTEXT\" and .description == \"$arrived\")] | first | .created_at // empty" || true)
+            # No mark: count no sign-off rather than guess.
+            seen=${seen:-9999-12-31T00:00:00Z}
+          fi
+          echo "HEAD_SEEN_AT=$seen" >> "$GITHUB_ENV"
           gh api "repos/$REPO/statuses/$sha" -f state=pending -f context="$STATUS_CONTEXT" \
-            -f description="Review running" -f target_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID" > /dev/null || true
+            -f description="$desc" -f target_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID" > /dev/null || true
       # The PR's code, so Claude can read files around the diff.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -282,7 +297,7 @@ jobs:
 
             ## Claude review
             What the PR does, in a few lines.
-            **Findings: 🔴 N · 🟡 N · ⚪ N**, then one line per finding.
+            **Findings: 🔴 N · 🟡 N · ⚪ N** (N as plain digits), then one line per finding.
 
             ## Claude approval: APPROVE
             (or "## Claude approval: BLOCK"), then each policy rule that applied and why.
@@ -318,7 +333,7 @@ jobs:
           findings=$(grep -m1 -E 'Findings:' review.md 2>/dev/null || true)
           red=$(printf '%s' "$findings" | grep -oE '🔴 *[0-9]+' | grep -oE '[0-9]+' | head -1 || true)
           yellow=$(printf '%s' "$findings" | grep -oE '🟡 *[0-9]+' | grep -oE '[0-9]+' | head -1 || true)
-          if grep -qiE '^Sign-off needed: *yes' review.md 2>/dev/null; then need=true; else need=false; fi
+          if grep -qiE '^[^a-z0-9]*sign-off needed:?[^a-z0-9]*yes' review.md 2>/dev/null; then need=true; else need=false; fi
           meta=$(jq -cn --arg sha "$HEAD_SHA" --arg v "$verdict" --argjson r "${red:-0}" --argjson y "${yellow:-0}" \
             --argjson need "$need" --argjson signed "${SIGNED_OFF:-false}" \
             '{sha: $sha, verdict: $v, red: $r, yellow: $y, signoff_needed: $need, signed_off: $signed}')

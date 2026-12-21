@@ -39,17 +39,19 @@ block_signoff() {
   echo "Blocked: only $OWNER_NAME posts the sign-off comment. Ask them to sign off on GitHub." >&2
   exit 2
 }
-case "$input" in
-  *gh\ *|*mcp__github__*)
+# A gh command (the word "gh", not "rough") or a GitHub tool call.
+if printf '%s' "$input" | grep -qE '(^|[^A-Za-z0-9_])gh |mcp__github__'; then is_gh=true; else is_gh=false; fi
+case "$is_gh" in
+  true)
     case "$input" in *"$signoff"*) block_signoff ;; esac
     # A comment body read from a file: block if the file is just the word.
     for f in $(printf '%s' "$input" | grep -oE '(-F|--body-file)[ =]+[^ "]+' | sed -E 's/^(-F|--body-file)[ =]+//'); do
       [ -f "$f" ] && [ "$(tr -d '[:space:]' < "$f")" = "$signoff" ] && block_signoff
     done ;;
 esac
-case "$input" in
-  *gh\ *|*mcp__github__*)
-    if printf '%s' "$input" | grep -qiE '@claude([^a-z0-9_-]|$)' &&
+case "$is_gh" in
+  true)
+    if printf '%s' "$input" | grep -qiE '@claude([^a-z0-9_/-]|$)' &&
        printf '%s' "$input" | grep -qE 'comment|review|issues/[0-9]+|pulls/[0-9]+|--body|-f body|body='; then
       echo "Blocked: a comment from this session that mentions @claude would start the CI fixer as if $OWNER_NAME asked. Make the change here instead, or leave the request for $OWNER_NAME." >&2
       exit 2
@@ -58,8 +60,9 @@ case "$input" in
       echo "Blocked: commit statuses (such as \"Claude approval\") are set by the review workflow only." >&2
       exit 2
     fi
-    if printf '%s' "$input" | grep -qE '(issues|pulls)/comments/[0-9]+' &&
-       printf '%s' "$input" | grep -qiE -- '-X *(PATCH|DELETE)|--method *(PATCH|DELETE)'; then
+    if { printf '%s' "$input" | grep -qE '(issues|pulls)/comments/[0-9]+' &&
+         printf '%s' "$input" | grep -qiE -- '-X *=? *(PATCH|DELETE)|--method *=? *(PATCH|DELETE)'; } ||
+       printf '%s' "$input" | grep -qE -- '--edit-last|--delete-last|update_issue_comment|delete_issue_comment'; then
       echo "Blocked: editing or deleting an existing comment (the review comment is the workflow's). Post a new comment instead." >&2
       exit 2
     fi ;;

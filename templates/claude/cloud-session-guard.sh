@@ -62,7 +62,7 @@ while IFS= read -r d; do
   trusted=false
   for o in $TRUSTED_OWNERS; do
     case "$o" in *[!A-Za-z0-9-]*) continue ;; esac
-    if printf '%s\n' "$origin" | grep -qiE "(^|[/@])github\.com[:/]$o/"; then trusted=true; fi
+    if printf '%s\n' "$origin" | grep -qiE "^(https://([^/@]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)$o/"; then trusted=true; fi
   done
   [ "$trusted" = true ] || continue
   for hook in no-push-to-main.sh no-merge.sh; do

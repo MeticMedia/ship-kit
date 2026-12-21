@@ -11,7 +11,9 @@
 #                   /recheck, so an older verdict is never read as the new one
 #   --wait SECONDS  keep checking (every 30 s) until the verdict is final or
 #                   SECONDS have passed (default 0: check once). Keep it under
-#                   your tool's time limit and call again if it says "waiting".
+#                   your tool's time limit (Claude Code's Bash tool stops a
+#                   command after 2 minutes unless given a longer timeout) and
+#                   call again if it says "waiting".
 #
 # Prints OUTCOME=<one word> first, then details. Outcomes:
 #   approve           "Claude approval" passed on the current head commit
@@ -22,11 +24,12 @@
 #   missing           the review ran but produced no report (e.g. the PR changes
 #                     the review stub, which GitHub won't run Claude for)
 #   waiting           no final verdict for the current head yet; call again
-#   stalled           "pending" for over 40 minutes, or the run ended without a
-#                     verdict; ask the owner or post /recheck once
+#   stalled           the review run ended (or ran over 40 minutes) without a
+#                     verdict; post /recheck once, or ask the owner
 #   draft             draft PRs get no review until marked ready
 #   head-mismatch     your local commit is not the PR's head (push, or pull)
 #   no-pr             no open PR for this branch
+#   error             a tool it needs (gh, jq, git) is missing
 #
 # Only trusted sources are read: the "Claude approval" commit status, the sticky
 # review comment posted by github-actions[bot], and inline findings posted by
@@ -35,6 +38,9 @@
 # Uses only GitHub's REST API (gh api), so it works in cloud sessions too.
 
 set -u
+for tool in gh jq git; do
+  command -v "$tool" > /dev/null || { echo "OUTCOME=error"; echo "$tool is not installed."; exit 0; }
+done
 pr="" after="" wait=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -63,7 +69,11 @@ say() { echo "OUTCOME=$1"; echo "PR: https://github.com/$repo/pull/$pr"; shift; 
 
 deadline=$(( $(date +%s) + wait ))
 while :; do
-  pull=$(gh api "repos/$repo/pulls/$pr") || { echo "OUTCOME=no-pr"; echo "Can't read PR #$pr."; exit 0; }
+  if ! pull=$(gh api "repos/$repo/pulls/$pr" 2>/dev/null); then
+    # A passing network or API hiccup: keep waiting rather than give up.
+    if [ "$(date +%s)" -ge "$deadline" ]; then say waiting "Couldn't read PR #$pr from GitHub just now; try again."; exit 0; fi
+    sleep 30; continue
+  fi
   head=$(printf '%s' "$pull" | jq -r .head.sha)
   state=$(printf '%s' "$pull" | jq -r .state)
   draft=$(printf '%s' "$pull" | jq -r .draft)
@@ -85,7 +95,14 @@ while :; do
     if [ -n "$after" ] && [[ ! "$s_at" > "$after" ]]; then
       why="The latest verdict ($s_at) is from before $after; the new review hasn't started yet."
     elif [ "$s_state" = "pending" ]; then
-      if [ "$s_age" -gt 2400 ]; then outcome=stalled why="The review has been running for over 40 minutes."
+      # Did the run behind the pending status end without setting a verdict
+      # (timed out or was stopped)?
+      run_id=$(printf '%s' "$st" | jq -r '.target_url // ""' | sed -n 's#.*/actions/runs/\([0-9][0-9]*\).*#\1#p')
+      run_state=""
+      if [ -n "$run_id" ]; then run_state=$(gh api "repos/$repo/actions/runs/$run_id" --jq .status 2>/dev/null || true); fi
+      if [ "$run_state" = "completed" ] && [ "$s_age" -gt 120 ]; then
+        outcome=stalled why="The review run ended without a verdict."
+      elif [ "$s_age" -gt 2400 ]; then outcome=stalled why="The review has been running for over 40 minutes."
       else why="Review running on ${head:0:7} (started ${s_age}s ago)."; fi
     else
       outcome=final

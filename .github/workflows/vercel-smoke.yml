@@ -64,7 +64,9 @@ jobs:
       # the deployed commit's tests.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.event.deployment.sha || '' }}
+          # A manual run can be started from any branch; scheduled mode always
+          # tests main's tests and settings.
+          ref: ${{ inputs.scheduled && github.event.repository.default_branch || github.event.deployment.sha || '' }}
           persist-credentials: false
       - name: Check setup
         id: cfg
@@ -80,7 +82,7 @@ jobs:
           fi
           cfg="$RUNNER_TEMP/ship-kit.yml"
           if [ "$SCHEDULED" = "true" ]; then
-            # A schedule always runs on the default branch: the checkout is main.
+            # Scheduled mode checks out the default branch, so this is main's copy.
             cp "$CONFIG_PATH" "$cfg" 2>/dev/null || echo '{}' > "$cfg"
           else
             # Settings come from main, never from the deployed branch.
@@ -109,7 +111,9 @@ jobs:
             grep=$(get '.smoke.scheduled.grep' '@scheduled')
             # Plain tag text only: it ends up on a command line.
             case "$grep" in *[!A-Za-z0-9@_-]*) echo "::error::smoke.scheduled.grep must be a plain tag such as @scheduled"; exit 1 ;; esac
-            command="pnpm exec playwright test --grep $grep --pass-with-no-tests"
+            # No matching tests is a failure: the check would otherwise stay
+            # green forever after a test is renamed or moved.
+            command="pnpm exec playwright test --grep $grep"
             browser=$(get '.smoke.scheduled.browser' 'false')
           else
             command=$(get '.smoke.command' 'pnpm smoke')
